@@ -14,9 +14,10 @@
       .fortnight in CSS, not added to any element from src/*.js. (Obsidian's
       own `.is-phone{--view-top-spacing:0}` hit our root once and pushed the
       whole board under the notch.)
-   5. The contract classes the UI toggles are styled, focus rings survive the
-      resets, and the rules that must beat the host's padding/overflow rules
-      outrank them. */
+   5. The same iOS gates on the CSS the React screens carry (src/ui/), the
+      contract pins (the "more" button, focus rings, the phone's bottom
+      spacing), and the rules that must beat the host's padding/overflow
+      rules outrank them. */
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -228,33 +229,46 @@ const found = cssViolations(css);
 assert.deepStrictEqual(found, [], `src/styles.css:\n  ${found.join('\n  ')}`);
 
 /* ---- the real source: no plugin element carries a host body class --------- */
-for (const f of walk(srcDir).filter(f => f.endsWith('.js'))) {
+const SOURCES = walk(srcDir).filter(f => /\.jsx?$/.test(f));
+for (const f of SOURCES) {
   const hit = jsViolations(`src/${f}`, fs.readFileSync(path.join(srcDir, f), 'utf8'));
   assert.deepStrictEqual(hit, [], hit.join('\n'));
 }
 
-/* ---- contract pins: the classes the UI toggles are styled ----------------- */
-const rules = rulesOf(css);
-const withSel = re => rules.filter(r => selectorList(r.sel).some(s => re.test(s)));
-for (const cls of ['fn-phone', 'fn-locked', 'fn-cardmore']) {
-  assert.ok(withSel(new RegExp(`\\.${cls}(?![\\w-])`)).length > 0, `no rule styles .${cls}`);
+/* ---- the board's look lives in src/ui/ as Chakra style objects ------------- */
+/* The same iOS gates as the stylesheet, on the CSS those objects carry. */
+const UI_FILES = SOURCES.filter(f => f.startsWith('ui' + path.sep));
+assert.ok(UI_FILES.some(f => f.endsWith('App.jsx')), 'src/ui/App.jsx is scanned');
+const ui = {};
+for (const f of UI_FILES) {
+  const text = fs.readFileSync(path.join(srcDir, f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/^\s*\/\/.*$/gm, '');
+  ui[path.basename(f)] = text;
+  for (const [name, re] of CSS_HAZARDS.filter(([n]) => n !== 'inset property')) assert.ok(!re.test(text), `src/${f}: ${name}`);
+  assert.ok(!/['"]inset['"]\s*:|\binset\s*:/.test(text), `src/${f}: the inset property`);
+  for (const v of COLOR_MIX_HOST_VARS) assert.ok(!text.includes(`var(${v}`), `src/${f}: reads ${v}, a color-mix() in Obsidian 1.14.4`);
+  /* Borders as longhands: v3 can put a `border` shorthand after the colour. */
+  assert.ok(!/\bborder(?:Top|Right|Bottom|Left)?\s*:\s*['"`]\d/.test(text), `src/${f}: a border shorthand`);
 }
 
+/* ---- contract pins --------------------------------------------------------- */
+const rules = rulesOf(css);
+const withSel = re => rules.filter(r => selectorList(r.sel).some(s => re.test(s)));
+
 /* The "more" button: out of sight until the card is hovered or focused, always
-   there on a touch screen, absent on the phone. */
-assert.ok(withSel(/\.fn-phone\b.*\.fn-cardmore/).some(r => /display\s*:\s*none/.test(r.body)), '.fn-cardmore must be hidden under .fn-phone');
-assert.ok(withSel(/li:hover > button\.fn-cardmore/).some(r => /opacity\s*:\s*1/.test(r.body)), '.fn-cardmore must show on card hover');
-assert.ok(withSel(/li:focus-within > button\.fn-cardmore/).some(r => /opacity\s*:\s*1/.test(r.body)), '.fn-cardmore must show on card focus-within');
-assert.match(stripComments(css).replace(/\s+/g, ' '), /@media \(hover: none\) \{ \.fortnight button\.fn-cardmore \{[^}]*opacity: 1/,
-  '.fn-cardmore must stay visible under @media (hover: none)');
+   there on a touch screen (hover: none), absent on the phone. */
+assert.match(ui['App.jsx'], /'&:hover > \.fn-cardmore, &:focus-within > \.fn-cardmore': \{ opacity: 1 \}/, '.fn-cardmore must show on card hover and focus-within');
+assert.match(ui['App.jsx'], /\[NO_HOVER\]: \{ opacity: 1, width: '44px' \}/, '.fn-cardmore must stay visible under @media (hover: none)');
+assert.match(ui['App.jsx'], /NO_HOVER = '@media \(hover: none\)'/);
+assert.match(ui['App.jsx'], /\{L\.phone \? null : \(\s*<Box as="button" type="button" ref=\{moreRef\} className="fn-cardmore"/, 'no .fn-cardmore on the phone');
 
 /* Focus: Obsidian's own ring is a box-shadow on button:focus-visible, which
    these flat buttons reset away; without our outline a keyboard user sees
    nothing. */
-const ring = withSel(/^\.fortnight button:focus-visible$/)
+const ring = withSel(/^\.fortnight \.fn-app button:focus-visible$/)
   .find(r => /outline\s*:\s*[^;]*\bsolid\b/.test(r.body) && /outline-offset/.test(r.body));
-assert.ok(ring, 'no `.fortnight button:focus-visible { outline: … solid; outline-offset }` rule');
-assert.ok(withSel(/^\.fortnight input:focus-visible$/).some(r => /outline\s*:\s*[^;]*\bsolid\b/.test(r.body)), 'inputs need a focus-visible outline too');
+assert.ok(ring, 'no `.fortnight .fn-app button:focus-visible { outline: … solid; outline-offset }` rule');
+assert.ok(withSel(/^\.fortnight \.fn-app input:focus-visible$/).some(r => /outline\s*:\s*[^;]*\bsolid\b/.test(r.body)), 'inputs need a focus-visible outline too');
+assert.ok(ui['App.jsx'].includes("style={{ '--fn-accent': t.accent }}"), 'the ring reads --fn-accent, set on .fn-app');
 
 /* The root is Obsidian's own .view-content: its rule
    `.workspace-leaf-content .view-content { padding; overflow: auto }` is
@@ -269,17 +283,16 @@ const locked = withSel(/\.fn-locked(?![\w-])/).filter(r => /overflow\s*:\s*hidde
 assert.ok(locked.length, '.fn-locked must set overflow: hidden');
 assert.ok(locked.every(r => selectorList(r.sel).every(s => outranks(specificity(s), HOST_SPLIT))),
   '.fn-locked must outrank the host split rule `.workspace-split.mod-primary-split .view-content` (a board in a sidebar would not lock)');
+assert.ok(withSel(/^\.fortnight$/).some(r => /position\s*:\s*relative/.test(r.body)), 'the overlays are placed against the root');
 
 /* The phone keeps the host's bottom spacing (the floating navbar covers the
    last ~86px): read through var(), with a fallback. */
-assert.ok(withSel(/^\.fortnight\.fn-phone \.fn-main$/).some(r => /padding-bottom\s*:[^;]*--view-bottom-spacing/.test(r.body)),
-  '.fortnight.fn-phone .fn-main must pad its bottom by var(--view-bottom-spacing)');
+assert.match(ui['App.jsx'], /L\.phone \? \{ paddingBottom: 'var\(--view-bottom-spacing, 0px\)'/, '.fn-main on the phone must pad its bottom by var(--view-bottom-spacing)');
 
-/* The hover wash is a fixed colour per theme. */
-for (const re of [/^\.fortnight$/, /^\.theme-dark \.fortnight$/]) {
-  const r = withSel(re).find(x => /--fn-hover\s*:/.test(x.body));
-  assert.ok(r, `${re} must define --fn-hover`);
-  assert.match(r.body.match(/--fn-hover\s*:\s*([^;]*);/)[1], /^rgba\(/, '--fn-hover must be a fixed rgba(), not a host variable');
+/* The hover wash is a fixed colour per theme, not a host variable. */
+for (const mode of ['light', 'dark']) {
+  const block = ui['theme.js'].split(`  ${mode}: {`)[2] || ui['theme.js'].split(`  ${mode}: {`)[1];
+  assert.match(block, /hover: 'rgba\(/, `${mode}: hover must be a fixed rgba()`);
 }
 
 console.log('css guard OK');
