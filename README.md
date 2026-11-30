@@ -64,9 +64,20 @@ Your name (for the greeting), colour (Fortnight's own blue, or Obsidian's accent
 ./build.sh            # bundle src/ → main.js, node --check, run tests/
 ./scripts/deploy.sh   # copy into the vault and prove it by sha256
 npm run preview       # build the browser harness, then serve on :8824
+npm run shots         # screenshots of every screen under Obsidian's app.css, light and dark, wide and narrow
 ```
 
-Root `main.js` and `styles.css` are build output. Edit `src/` only. `npm test` runs every `tests/*.test.cjs` with plain node; `tests/css-guard.test.cjs` and `tests/ios-hazards.test.cjs` keep the bundle safe for the iOS 15 engine floor and clear of Obsidian's own CSS classes.
+Root `main.js` and `styles.css` are build output. Edit `src/` only. `npm test` runs every `tests/*.test.cjs` with plain node.
+
+The board is drawn with **React 18 and Chakra UI v3** (`src/ui/`); `src/board.js` holds its state and actions, and the screen subscribes with `useSyncExternalStore`. Fitted to Obsidian and the iOS 15 floor:
+
+- `src/ui/theme.js` — the Hairline colours as tones by mode (Obsidian's variables first, Fortnight's fallbacks after); the Chakra system has no reset, no `@layer`, none of Chakra's page styles, and keeps its tokens on `.fn-app`.
+- `src/ui/scope.js` — every emotion rule is scoped under `.fortnight.fortnight`, so it beats Obsidian's control rules inside the board and touches nothing outside it.
+- Chakra is imported as ESM, never `require()`d: the CommonJS build skips tree-shaking and brings a lookbehind regex the phone can't parse.
+- No Chakra portals: menus and notices are Obsidian's own; the tap sheet, Review and the welcome are drawn inside the board.
+- The layout follows the pane's width (a ResizeObserver), not the window's.
+
+`tests/view.test.cjs` drives the React board in happy-dom through the real store; `tests/theme.test.cjs` checks the tones and their contrast; `tests/bundle-mobile.test.cjs`, `tests/ios-hazards.test.cjs` and `tests/css-guard.test.cjs` keep the bundle and the styles safe for the iOS 15 engine and clear of Obsidian's own CSS classes.
 
 ## Licence
 
